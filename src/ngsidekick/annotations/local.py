@@ -10,7 +10,7 @@ import pandas as pd
 from ..state_utils import parse_nglink
 from .util import annotation_property_specs
 
-def extract_local_annotations(link, *, visible_only=False):
+def extract_local_annotations(link, *, visible_only=False, property_prefix=''):
     """
     Extract local://annotations data from a neuroglancer link.
     The annotation coordinates (point, pointA, pointB, radii) are extracted
@@ -27,8 +27,17 @@ def extract_local_annotations(link, *, visible_only=False):
             If True, do not extract annotations from layers that are not currently
             visible in the given link state.
 
+        property_prefix:
+            Annotation properties (as defined by each layer's ``annotationProperties`` schema)
+            are returned as additional columns, named after the property ids.
+            This prefix is prepended to those column names.
+            If a property id conflicts with another column (e.g. 'x', 'type', 'id'),
+            an exception is raised; use a prefix to avoid the conflict.
+
     Returns:
-        DataFrame
+        DataFrame.  Enum properties are returned as categoricals (with the enum labels
+        as categories), and color properties as '#rrggbb' strings.
+        If layers have different property schemas, missing values are NaN.
     """
     if isinstance(link, str):
         link = parse_nglink(link)
@@ -44,6 +53,7 @@ def extract_local_annotations(link, *, visible_only=False):
         except KeyError as e:
             continue
         _df['layer'] = layer['name']
+        _df = _extract_properties(_df, layer.get('annotationProperties', []), property_prefix)
         dfs.append(_df)
 
     df = pd.concat(dfs, ignore_index=True)
@@ -65,10 +75,57 @@ def extract_local_annotations(link, *, visible_only=False):
         if col in df and df[col].notnull().all() and not (df[col] % 1).any():
             df[col] = df[col].astype(np.int64)
 
-    df = df.drop(columns=['point', 'pointA', 'pointB', 'radii'], errors='ignore')
+    df = df.drop(columns=['point', 'pointA', 'pointB', 'radii', 'props'], errors='ignore')
     cols = ['layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb', 'id', 'description']
-    df = df[[c for c in cols if c in df.columns]]
+    prop_cols = [c for c in df.columns if c not in _RESERVED_COLUMNS]
+    df = df[[c for c in cols if c in df.columns] + prop_cols]
     return df
+
+
+_RESERVED_COLUMNS = {
+    'layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb',
+    'id', 'description', 'segments', 'point', 'pointA', 'pointB', 'radii', 'props',
+}
+
+
+def _extract_properties(df, prop_specs, prefix):
+    """
+    Helper for extract_local_annotations().
+    Expand each annotation's positional 'props' list into one column per
+    property spec in the layer's 'annotationProperties'.
+    Enum properties become categoricals (using the spec's enum_labels).
+    """
+    if not prop_specs or 'props' not in df.columns:
+        return df
+
+    # Missing 'props' means "use the defaults".
+    defaults = [spec.get('default', 0) for spec in prop_specs]
+    props = [p if isinstance(p, list) else defaults for p in df['props']]
+    new_cols = {}
+    for i, spec in enumerate(prop_specs):
+        name = f"{prefix}{spec['id']}"
+        if name in _RESERVED_COLUMNS or name in df.columns:
+            raise RuntimeError(
+                f"Annotation property '{spec['id']}' in layer '{df['layer'].iloc[0]}' "
+                f"conflicts with an existing column name ('{name}'). "
+                "Use the property_prefix argument (e.g. property_prefix='prop_') "
+                "to give property columns distinct names."
+            )
+        values = [p[i] for p in props]
+        if spec['type'] not in ('rgb', 'rgba'):
+            # Some neuroglancer versions serialize numeric values as strings (e.g. "2").
+            values = pd.to_numeric(pd.Series(values, index=df.index)).tolist()
+        if 'enum_values' in spec and 'enum_labels' in spec:
+            label_map = dict(zip(spec['enum_values'], spec['enum_labels']))
+            col = pd.Series([label_map.get(v, v) for v in values], index=df.index)
+            col = col.astype(pd.CategoricalDtype(categories=spec['enum_labels']))
+        else:
+            col = pd.Series(values, index=df.index)
+            if spec['type'] == 'float32' or spec['type'].startswith(('int', 'uint')):
+                col = col.astype(spec['type'])
+        new_cols[name] = col
+
+    return pd.concat([df, pd.DataFrame(new_cols)], axis=1)
 
 
 # Tip: Here's a nice repo with lots of colormaps implemented in GLSL.
