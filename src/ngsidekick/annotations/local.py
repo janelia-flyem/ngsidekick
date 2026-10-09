@@ -10,7 +10,7 @@ import pandas as pd
 from ..state_utils import parse_nglink
 from .util import annotation_property_specs
 
-def extract_local_annotations(link, *, link_index=None, user=None, visible_only=False):
+def extract_local_annotations(link, *, visible_only=False):
     """
     Extract local://annotations data from a neuroglancer link.
     The annotation coordinates (point, pointA, pointB, radii) are extracted
@@ -22,14 +22,6 @@ def extract_local_annotations(link, *, link_index=None, user=None, visible_only=
             Either a neuroglancer JSON state (dict), or a neuroglancer link with embedded state,
             or a neuroglancer link that references a JSON state file, such as
             https://neuroglancer-demo.appspot.com/#!gs://flyem-views/hemibrain/v1.2/base.json
-
-        link_index:
-            Deprecated.
-            Adds a column named 'link_index' populated with the provided value in all rows.
-
-        user:
-            Deprecated.
-            Adds a column named 'user' populated with the provided value in all rows.
 
         visible_only:
             If True, do not extract annotations from layers that are not currently
@@ -73,13 +65,8 @@ def extract_local_annotations(link, *, link_index=None, user=None, visible_only=
         if col in df and df[col].notnull().all() and not (df[col] % 1).any():
             df[col] = df[col].astype(np.int64)
 
-    if link_index is not None:
-        df['link_index'] = link_index
-    if user is not None:
-        df['user'] = user
-
     df = df.drop(columns=['point', 'pointA', 'pointB', 'radii'], errors='ignore')
-    cols = ['link_index', 'user', 'layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb', 'id', 'description']
+    cols = ['layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb', 'id', 'description']
     df = df[[c for c in cols if c in df.columns]]
     return df
 
