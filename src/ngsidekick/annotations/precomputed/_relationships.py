@@ -130,7 +130,7 @@ def _write_annotations_by_relationship_sharded(con, coord_space, annotation_type
         pd.Index(polyline_geom.annotation_ids) if polyline_geom is not None else None
     )
     # 1. Distinct related-object ids (= the output keys for this relationship).
-    distinct_ids_table = con.execute(f"""
+    distinct_ids_table = con.sql(f"""
         SELECT DISTINCT segment_id FROM {pairs_view} ORDER BY segment_id
     """).to_arrow_table()
     segment_ids = distinct_ids_table.column('segment_id').to_numpy(zero_copy_only=False).astype(np.uint64, copy=False)
@@ -179,7 +179,7 @@ def _write_annotations_by_relationship_sharded(con, coord_space, annotation_type
     _prepare_output_subdir(output_dir, f"by_rel_{relationship}")
     kvstore = _open_sharded_kvstore(output_dir, f"by_rel_{relationship}", shard_spec, ts_context)
 
-    occupied_shards = con.execute(f"""
+    occupied_shards = con.sql(f"""
         SELECT DISTINCT shard_id FROM {shard_assignments_table}
         ORDER BY shard_id
     """).to_arrow_table().column('shard_id').to_numpy(zero_copy_only=False)
@@ -208,7 +208,7 @@ def _write_annotations_by_relationship_sharded(con, coord_space, annotation_type
             # final per-segment count/offsets.
             con.register(chunk_segments_view, pa.table({'shard_id': chunk_shards}))
             try:
-                batch_segments = con.execute(f"""
+                batch_segments = con.sql(f"""
                     SELECT s.segment_id, s.shard_id
                     FROM {chunk_segments_view} c
                     JOIN {shard_assignments_table} s ON s.shard_id = c.shard_id
@@ -280,9 +280,10 @@ def _create_pairs_source(con, relationship, name):
         ``'view'`` or ``'table'``, so callers know which ``DROP`` flavor
         to use at cleanup.
     """
-    duck_type = con.execute(
+    rows = con.sql(
         f"SELECT typeof({relationship}) FROM {INPUT_VIEW} LIMIT 1"
-    ).fetchone()
+    ).fetchall()
+    duck_type = rows[0] if rows else None
     type_str = str(duck_type[0]).upper() if duck_type is not None else ''
     is_list = type_str.endswith('[]') or type_str.startswith('LIST')
 
@@ -334,7 +335,7 @@ def _estimate_total_bytes_for_by_rel(con, n_segments, pairs_view, coord_space, a
     if n_segments == 0:
         return 0
 
-    n_total_rows = con.execute(f"SELECT COUNT(*) FROM {pairs_view}").fetchone()[0]
+    n_total_rows = con.sql(f"SELECT COUNT(*) FROM {pairs_view}").fetchall()[0][0]
 
     if annotation_type == 'polyline':
         ann_recsize = _avg_polyline_recsize(polyline_geom, property_specs)

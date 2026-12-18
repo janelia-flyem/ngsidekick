@@ -71,9 +71,9 @@ def _write_annotations_by_id(con, coord_space, annotation_type, property_specs, 
     logger.info("Preparing 'by_id' index")
 
     # Compute total count and max key for shard sizing. Both are O(1) queries.
-    n, max_key = con.execute(
+    n, max_key = con.sql(
         f"SELECT COUNT(*), MAX(annotation_id) FROM {INPUT_VIEW}"
-    ).fetchone()
+    ).fetchall()[0]
     if n == 0:
         # Nothing to write; emit an empty sharded output.
         _prepare_output_subdir(output_dir, "by_id")
@@ -112,7 +112,7 @@ def _write_annotations_by_id(con, coord_space, annotation_type, property_specs, 
     # contract ``max_shards_per_transaction`` is meant to enforce
     # ("at most N distinct shards staged in memory per transaction").
     batch_size = int(max_shards_per_transaction)
-    occupied_shards = con.execute(f"""
+    occupied_shards = con.sql(f"""
         SELECT DISTINCT shard_id FROM {SHARD_ASSIGNMENTS_TABLE}
         ORDER BY shard_id
     """).to_arrow_table().column('shard_id').to_numpy(zero_copy_only=False)
@@ -245,7 +245,7 @@ def _write_annotations_by_id_unsharded(con, coord_space, annotation_type, proper
     output is generally suitable only for small datasets; for large data
     use ``write_sharded=True``.
     """
-    n = con.execute(f"SELECT COUNT(*) FROM {INPUT_VIEW}").fetchone()[0]
+    n = con.sql(f"SELECT COUNT(*) FROM {INPUT_VIEW}").fetchall()[0][0]
     _prepare_output_subdir(output_dir, "by_id")
 
     output_dir = os.path.abspath(output_dir)

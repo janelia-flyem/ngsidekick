@@ -119,7 +119,7 @@ def _compute_spatial_assignment(
     elif input_df is not None:
         n_total = len(input_df)
     else:
-        n_total = int(con.execute(f"SELECT COUNT(*) FROM {INPUT_VIEW}").fetchone()[0])
+        n_total = int(con.sql(f"SELECT COUNT(*) FROM {INPUT_VIEW}").fetchall()[0][0])
 
     gridspec = _define_spatial_grids(bounds, coord_space, num_levels)
     per_row_levels = _assign_spatial_levels(
@@ -279,7 +279,7 @@ def _iter_geom_batches(input_df, con, coord_space, annotation_type, n_total, bat
     # is then converted to pandas. The reader is held open until
     # iteration completes -- no other DuckDB queries should run on this
     # connection in the meantime.
-    reader = con.execute(
+    reader = con.sql(
         f"SELECT {select_cols} FROM {INPUT_VIEW}"
     ).to_arrow_reader(batch_size=batch_size)
     start = 0
@@ -916,7 +916,7 @@ def _write_annotations_by_spatial_chunk(con, input_df, coord_space, annotation_t
         ann_ids = input_df.index.to_numpy(np.uint64, copy=False)
     else:
         ann_ids = (
-            con.execute(f"SELECT annotation_id FROM {INPUT_VIEW}")
+            con.sql(f"SELECT annotation_id FROM {INPUT_VIEW}")
             .to_arrow_table()
             .column('annotation_id')
             .to_numpy(zero_copy_only=False)
@@ -950,10 +950,10 @@ def _write_annotations_by_spatial_chunk(con, input_df, coord_space, annotation_t
         #    (or unsharded) kvstore subdirectory.
         metadata = []
         for level_idx in range(num_spatial_levels):
-            n_level_rows = con.execute(
+            n_level_rows = con.sql(
                 f"SELECT COUNT(*) FROM {SPATIAL_ASSIGNMENTS_TABLE} WHERE level = ?",
-                [level_idx],
-            ).fetchone()[0]
+                params=[level_idx],
+            ).fetchall()[0][0]
             if n_level_rows == 0:
                 continue
 
@@ -1009,11 +1009,11 @@ def _write_one_spatial_level(con, level, gridspec,
     )
 
     # 1. Distinct chunk codes for this level (= the output keys).
-    distinct_chunks = con.execute(f"""
+    distinct_chunks = con.sql(f"""
         SELECT DISTINCT chunk_code FROM {SPATIAL_ASSIGNMENTS_TABLE}
         WHERE level = ?
         ORDER BY chunk_code
-    """, [level]).to_arrow_table().column('chunk_code').to_numpy(zero_copy_only=False).astype(np.uint64, copy=False)
+    """, params=[level]).to_arrow_table().column('chunk_code').to_numpy(zero_copy_only=False).astype(np.uint64, copy=False)
     n_chunks = len(distinct_chunks)
 
     # 2. Choose shard spec from a payload-size estimate.
@@ -1109,7 +1109,7 @@ def _write_one_spatial_level(con, level, gridspec,
             log_memory(f'level {level} post-drop-assignments')
 
         # 5. Iterate occupied shards in batches.
-        occupied_shards = con.execute(f"""
+        occupied_shards = con.sql(f"""
             SELECT DISTINCT shard_id FROM {shard_assignments_table}
             ORDER BY shard_id
         """).to_arrow_table().column('shard_id').to_numpy(zero_copy_only=False)
@@ -1125,9 +1125,9 @@ def _write_one_spatial_level(con, level, gridspec,
         select_cols = ', '.join(f'ann_table.{c}' for c in (['annotation_id'] + needed_cols))
         auditor = ShardWriteAuditor(os.path.join(output_dir, subdir), subdir)
 
-        n_level_rows = con.execute(
+        n_level_rows = con.sql(
             f"SELECT COUNT(*) FROM {working_data_table}",
-        ).fetchone()[0]
+        ).fetchall()[0][0]
         with tqdm(total=int(n_level_rows)) as pbar:
             for batch_idx, chunk_start in enumerate(range(0, len(occupied_shards), batch_size)):
                 batch_shards = occupied_shards[chunk_start:chunk_start + batch_size]
@@ -1295,11 +1295,11 @@ def _compute_subsampling_limit(con, source_table, disable_subsampling):
     """
     if disable_subsampling:
         return 1
-    max_count = con.execute(f"""
+    max_count = con.sql(f"""
         SELECT MAX(c) FROM (
             SELECT COUNT(*) AS c FROM {source_table} GROUP BY chunk_code
         )
-    """).fetchone()[0]
+    """).fetchall()[0][0]
     return int(max_count or 1)
 
 
@@ -1316,10 +1316,10 @@ def _estimate_total_bytes_for_spatial_level(con, level, n_chunks, coord_space, a
     if n_chunks == 0:
         return 0
 
-    n_total_rows = con.execute(
+    n_total_rows = con.sql(
         f"SELECT COUNT(*) FROM {SPATIAL_ASSIGNMENTS_TABLE} WHERE level = ?",
-        [level],
-    ).fetchone()[0]
+        params=[level],
+    ).fetchall()[0][0]
 
     if annotation_type == 'polyline':
         if polyline_geom is None or len(polyline_geom.starts) == 0:

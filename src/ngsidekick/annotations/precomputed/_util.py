@@ -290,7 +290,7 @@ def _bounds_via_sql(con, coord_space, annotation_type):
         lo_exprs + hi_exprs
         + [f"COUNT(*) FILTER (WHERE {nan_check})"]
     )
-    row = con.execute(f"SELECT {select} FROM {INPUT_VIEW}").fetchone()
+    row = con.sql(f"SELECT {select} FROM {INPUT_VIEW}").fetchall()[0]
 
     rank = len(lo_exprs)
     lo = np.array(row[:rank], dtype=np.float64)

@@ -179,7 +179,7 @@ def compute_shard_assignments_in_db(
     # connection deadlocks. The dominant RAM win for the by-id phase is
     # in per-batch encoding (one batch's worth of encoded buffers at a
     # time) rather than here, so we accept the one-shot transient.
-    keys_arrow = con.execute(f"SELECT {key_col} FROM {src_view}").to_arrow_table()
+    keys_arrow = con.sql(f"SELECT {key_col} FROM {src_view}").to_arrow_table()
     keys = keys_arrow.column(key_col).to_numpy(zero_copy_only=False).astype(np.uint64, copy=False)
     del keys_arrow
     shards = shards_for_keys(keys, shard_spec)
