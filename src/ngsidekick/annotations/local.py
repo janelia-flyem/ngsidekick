@@ -38,6 +38,10 @@ def extract_local_annotations(link, *, visible_only=False, property_prefix=''):
         DataFrame.  Enum properties are returned as categoricals (with the enum labels
         as categories), and color properties as '#rrggbb' strings.
         If layers have different property schemas, missing values are NaN.
+
+        If any annotations have associated segments, they are returned in a 'segments' column.
+        If every annotation has exactly one segment, the column has dtype uint64.
+        Otherwise, the column contains lists of segment IDs (possibly empty).
     """
     if isinstance(link, str):
         link = parse_nglink(link)
@@ -75,8 +79,11 @@ def extract_local_annotations(link, *, visible_only=False, property_prefix=''):
         if col in df and df[col].notnull().all() and not (df[col] % 1).any():
             df[col] = df[col].astype(np.int64)
 
+    if 'segments' in df.columns:
+        df['segments'] = _extract_segments(df['segments'])
+
     df = df.drop(columns=['point', 'pointA', 'pointB', 'radii', 'props'], errors='ignore')
-    cols = ['layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb', 'id', 'description']
+    cols = ['layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb', 'id', 'description', 'segments']
     prop_cols = [c for c in df.columns if c not in _RESERVED_COLUMNS]
     df = df[[c for c in cols if c in df.columns] + prop_cols]
     return df
@@ -86,6 +93,29 @@ _RESERVED_COLUMNS = {
     'layer', 'type', *'xyz', 'rx', 'ry', 'rz', 'xa', 'ya', 'za', 'xb', 'yb', 'zb',
     'id', 'description', 'segments', 'point', 'pointA', 'pointB', 'radii', 'props',
 }
+
+
+def _extract_segments(segments):
+    """
+    Helper for extract_local_annotations().
+    Convert each annotation's list of segment ID strings into a list of ints.
+    If every annotation has exactly one segment, return a plain uint64 column instead.
+
+    Older neuroglancer versions serialize segments as a flat list (["123", "456"]),
+    but newer versions write one list per relationship ([["123", "456"]]).
+    Local annotation layers have only one relationship, but we flatten either way.
+    """
+    def _parse(s):
+        if not isinstance(s, list):
+            return []  # missing (NaN)
+        if s and isinstance(s[0], list):
+            s = [x for rel in s for x in rel]
+        return [int(x) for x in s]
+
+    segments = segments.map(_parse)
+    if (segments.map(len) == 1).all():
+        return segments.map(lambda s: s[0]).astype(np.uint64)
+    return segments
 
 
 def _extract_properties(df, prop_specs, prefix):
